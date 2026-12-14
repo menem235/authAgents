@@ -26,7 +26,7 @@ Notes:
   the whole run** (`out_of_scope` in `ha status`). This is the safety catch, not a warning.
 - Kill-switch: `touch runs/<run_id>/STOP` stops dispatch immediately; `ha stop --run <id> --clear` clears it.
 - One-time env slots live in `~/.omp/authagents/env.sh` (every future session picks
-  them up automatically). Captcha solver: **configured** (§3). Proxy pool: pending.
+  them up automatically). Captcha solver: **configured** (§3). Proxy pool: **configured** (§4).
 
 ## 2. Session starter prompt
 
@@ -100,7 +100,40 @@ submit method must be `userrecaptcha` (else `ERROR_NO_SUCH_METHOD`) and the poll
 `action=get`. `solver.py` also supports `capsolver` and `anticaptcha` (v2 JSON shape)
 by changing the provider slot — no code change.
 
-## 4. Layout reference
+## 4. Proxy pool (Decodo static datacenter) — configured & verified
+
+Slot in `~/.omp/authagents/env.sh` — `AUTHAGENTS_PROXY_POOL`, comma-separated
+`http://user:pass@host:port`, **sticky index order**: `0 → px-01/a1, 1 → px-02/b1,
+2 → px-03/bulk, 3 → px-04/recon`.
+
+Docs: [Pay/GB session types](https://help.decodo.com/docs/datacenter-pay-per-gb-proxy-session-types)
+· [user:pass parameters](https://help.decodo.com/docs/dedicated-datacenter-user-pass-requests).
+
+| Port | Role | Exit IP (verified 2026-12-14) |
+|---|---|---|
+| `dc.decodo.com:10001` | px-01 → account A | 23.95.156.232 — Buffalo, NY |
+| `dc.decodo.com:10002` | px-02 → account B | 96.9.205.163 — Chicago, IL |
+| `dc.decodo.com:10003` | px-03 → bulk | 92.38.209.117 — Los Angeles, CA |
+| `dc.decodo.com:10004` | px-04 → recon | 173.46.93.39 — Los Angeles, CA |
+
+Decodo rules that matter here:
+
+- **`10001`–`63000` = static sessions**: each port pins one exit IP until you switch
+  ports — that is what makes design §7 ("same IP for every request of an account")
+  work. **`:10000` rotates per request — never use it for accounts.**
+- More accounts later (C9 bulk): append `:10005`, `:10006`, … to the pool and re-run
+  `ha db sync-proxy`; never reuse a port for two accounts.
+- Auth is `user:pass` on any port; a wrong/missing password answers **407** (rendered
+  as a page — `ha status`/evidence will show it, the harness itself is unaffected).
+- Harness behavior: Chromium needs proxy credentials as separate Playwright fields —
+  userinfo embedded in the proxy URL is silently ignored (this exact 407 was caught
+  and fixed in `harness/daemon.py:_proxy_arg`).
+
+Verified end-to-end through real browser contexts: recon context (pool[3]) exited via
+`173.46.93.39`, account `a1` context (px-01) via `23.95.156.232` — design §7 stickiness
+confirmed.
+
+## 5. Layout reference
 
 ```
 ~/.omp/authagents/
