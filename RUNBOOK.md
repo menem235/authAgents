@@ -25,9 +25,8 @@ Notes:
 - Any request to a host **not** in scope is aborted by the router and **hard-stops
   the whole run** (`out_of_scope` in `ha status`). This is the safety catch, not a warning.
 - Kill-switch: `touch runs/<run_id>/STOP` stops dispatch immediately; `ha stop --run <id> --clear` clears it.
-- One-time env slots (values go in once, every future session picks them up):
-  `~/.omp/authagents/env.sh` → `AUTHAGENTS_PROXY_POOL`,
-  `AUTHAGENTS_CAPTCHA_SOLVER_PROVIDER`, `AUTHAGENTS_CAPTCHA_SOLVER_API_KEY`.
+- One-time env slots live in `~/.omp/authagents/env.sh` (every future session picks
+  them up automatically). Captcha solver: **configured** (§3). Proxy pool: pending.
 
 ## 2. Session starter prompt
 
@@ -72,7 +71,36 @@ Procedure — follow /home/ec2-user/.omp/authagents/agents/OPERATOR.md exactly:
    even if we abort. Show me crit/high findings first, then coverage, then leads.
 ```
 
-## 3. Layout reference
+## 3. Captcha solver (2captcha) — configured & verified
+
+Slots in `~/.omp/authagents/env.sh` (mode 600), read automatically by every session:
+
+- `AUTHAGENTS_CAPTCHA_SOLVER_PROVIDER='2captcha'`
+- `AUTHAGENTS_CAPTCHA_SOLVER_API_KEY='…'`
+
+Docs: current [API v2](https://2captcha.com/api-docs) · legacy [API v1](https://2captcha.com/2captcha-api) —
+`harness/solver.py` speaks v1 (`in.php`/`res.php`), with the v1 quirks fixed and verified live.
+
+| Command | Cost | Purpose |
+|---|---|---|
+| `ha balance` | free | solver balance in USD |
+| `ha solve --vendor recaptcha --sitekey <KEY> --url <PAGE> [--proxy <URL>] [--timeout-s 180]` | ~$0.003/solve | returns `{"token","provider","elapsed_s"}` |
+| `ha preflight --target <name>` | free | includes balance > 0 vs the run cap |
+
+- `--vendor`: `recaptcha` \| `hcaptcha` \| `turnstile`
+- inject the returned token into `g-recaptcha-response` / `h-captcha-response` / `cf-turnstile-response`
+- `--proxy http://user:pass@host:port` mints the token from the account's egress IP
+  (design §4 B5 — required for Turnstile and region-bound targets)
+- Spend cap: `config.json → captcha.solver.cap_per_run_usd` ($5/run); the Operator
+  aborts the run above it (design §9)
+
+Verified 2026-12-14: balance checked on both API generations; one live solve through
+`ha solve` — 6.3 s, 1977-char token, charged $0.003. v1 gotchas fixed in code: the
+submit method must be `userrecaptcha` (else `ERROR_NO_SUCH_METHOD`) and the poll is
+`action=get`. `solver.py` also supports `capsolver` and `anticaptcha` (v2 JSON shape)
+by changing the provider slot — no code change.
+
+## 4. Layout reference
 
 ```
 ~/.omp/authagents/
